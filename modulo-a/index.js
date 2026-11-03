@@ -113,7 +113,28 @@ app.post('/api/transacciones', async (req, res) => {
     });
   }
 });
+app.get('/api/transacciones/:cuenta_origen', async (req, res) => {
+  const { cuenta_origen } = req.params;
 
+  try {
+    const respB = await fetch(`${MODULO_B_URL}/transacciones/${encodeURIComponent(cuenta_origen)}`);
+
+    if (!respB.ok) {
+      const errorText = await respB.text();
+      throw new Error(`Error en Módulo B (${respB.status}): ${errorText}`);
+    }
+
+    const dataB = await respB.json();
+    return res.status(200).json(dataB);
+
+  } catch (error) {
+    console.error('[Gateway GET Error]:', error.message);
+    return res.status(502).json({
+      error: 'Error al consultar las transacciones en el flujo interno',
+      detalle: error.message
+    });
+  }
+});
 app.listen(8080, '0.0.0.0', () => {
   console.log('Módulo A (API Gateway) escuchando en puerto 8080');
 });
