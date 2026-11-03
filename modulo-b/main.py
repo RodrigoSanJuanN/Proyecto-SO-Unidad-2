@@ -65,3 +65,39 @@ def crear_transaccion(tx: TransaccionInput):
         "estado": estado,
         "timestamp": ahora.isoformat()
     }
+@app.get("/transacciones/{cuenta_origen}")
+def obtener_transacciones(cuenta_origen: str):
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT id_transaccion, cuenta_origen, monto, tipo, estado, fecha_creacion
+            FROM transacciones
+            WHERE cuenta_origen = %s
+            ORDER BY fecha_creacion DESC
+            """,
+            (cuenta_origen,)
+        )
+        filas = cur.fetchall()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error al consultar PostgreSQL: {str(e)}")
+
+    transacciones = []
+    for fila in filas:
+        transacciones.append({
+            "id_transaccion": fila[0],
+            "cuenta_origen": fila[1],
+            "monto": float(fila[2]),
+            "tipo": fila[3],
+            "estado": fila[4],
+            "timestamp": fila[5].isoformat()
+        })
+
+    return {
+        "cuenta_origen": cuenta_origen,
+        "total_transacciones": len(transacciones),
+        "historial": transacciones
+    }
