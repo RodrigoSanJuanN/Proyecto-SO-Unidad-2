@@ -16,7 +16,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"cuenta_origen\": \"cta-987654\",\n  \"monto\": 25000.00,\n  \"tipo\": \"transferencia\"\n}"
+          "raw": "{\n  \"cuenta_origen\": \"123456789\",\n  \"monto\": 25000.00,\n  \"tipo\": \"transferencia\"\n}"
         },
         "url": {
           "raw": "http://localhost:8080/api/transacciones",
