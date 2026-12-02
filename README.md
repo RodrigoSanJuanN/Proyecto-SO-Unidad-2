@@ -1,269 +1,176 @@
-# Proyecto SO - Unidad 2
+# Proyecto SO — Unidad 3: Nexo Bank
 
-## Sistema distribuido heterogéneo
+## Alta disponibilidad, tolerancia a fallos y escalabilidad
 
-Este proyecto implementa un sistema distribuido basado en microservicios. El
-sistema recibe una transacción, la registra en una base de datos relacional y
-guarda su evento de auditoría en una base de datos documental.
+Evolución del sistema distribuido políglota de la Unidad 2 (Node.js + Python +
+Go, PostgreSQL + MongoDB) hacia una topología **sin puntos únicos de falla**,
+con balanceo de carga, *failover* automático de bases de datos,
+particionamiento de datos, una consola web de operación y monitoreo, y una
+batería reproducible de pruebas de caos y estrés.
 
-El proyecto es **heterogéneo** porque combina tres lenguajes de programación,
-dos tipos de bases de datos y varios servicios independientes que se
-comunican mediante HTTP y JSON.
+- Documento de arquitectura y resiliencia (entregable 5.1): [`docs/Arquitectura_y_Resiliencia.md`](docs/Arquitectura_y_Resiliencia.md)
+- Consola web: `http://localhost:8080`
+- Estadísticas de HAProxy: `http://localhost:8404/stats`
 
-## Objetivos
-
-- Aplicar una arquitectura de microservicios.
-- Demostrar la comunicación entre servicios mediante APIs REST.
-- Utilizar diferentes lenguajes según la responsabilidad de cada componente.
-- Separar los datos transaccionales de los datos de auditoría.
-- Ejecutar todo el sistema de forma reproducible con Docker Compose.
-- Aislar los servicios en una red virtual privada.
-
-## Arquitectura y topología
+## Topología
 
 ```text
-Cliente
-   |
-   v
-Módulo A - Gateway Node.js :8080
-   |
-   +----> Módulo B - Servicio transaccional Python :5000
-   |             |
-   |             v
-   |        PostgreSQL :5432
-   |
-   +----> Módulo C - Servicio de auditoría Go :6000
-                 |
-                 v
-             MongoDB :27017
+                         Cliente / Operador
+                                │  :8080
+ ┌──────────────── red frontend (nexo-frontend) ────────────────┐
+ │  lb-externo (HAProxy, Round Robin + /health)                   │
+ │     ├── "/"      → frontend-1, frontend-2 (NGINX, SPA)         │
+ │     └── "/api/*" → gateway-1, gateway-2                        │
+ └────────────────────────────────────────────────────────────────┘
+ ┌──────────────── red gateway (nexo-gateway, internal) ──────────┐
+ │  gateway-1, gateway-2 (Node.js) ── reintentos + circuit breaker│
+ │        └──→ lb-interno-1, lb-interno-2 (HAProxy)               │
+ └────────────────────────────────────────────────────────────────┘
+ ┌──────────────── red aplicación (nexo-aplicacion, internal) ────┐
+ │  :5000 → modulo-b-1/2/3 (FastAPI)   :6000 → modulo-c-1/2/3 (Go) │
+ └────────────────────────────────────────────────────────────────┘
+ ┌──────────────── red datos (nexo-datos, internal) ──────────────┐
+ │  pg-1 ⇄ pg-2 (PostgreSQL 15 + Patroni, réplica síncrona)        │
+ │  etcd-1, etcd-2, etcd-3 (consenso de Patroni)                   │
+ │  mongo-1, mongo-2, mongo-3 (Replica Set rs0)                    │
+ └────────────────────────────────────────────────────────────────┘
 ```
 
-Los servicios se ejecutan dentro de la red Docker `isolated-network`. Solo el
-Módulo A publica un puerto hacia el equipo anfitrión; los módulos B y C se
-comunican internamente mediante los nombres de servicio de Docker.
-
-## Componentes
-
-| Componente | Tecnología | Responsabilidad | Acceso |
+| Componente | Tecnología | Instancias | Función |
 |---|---|---|---|
-| Módulo A | Node.js + Express | Validar, coordinar y consolidar la operación | `http://localhost:8080` |
-| Módulo B | Python + FastAPI | Registrar la transacción principal | `http://modulo-b:5000` |
-| Módulo C | Go | Registrar el evento de auditoría | `http://modulo-c:6000` |
-| Base relacional | PostgreSQL 15 | Persistir transacciones estructuradas | `db-relacional:5432` |
-| Base documental | MongoDB 6 | Persistir eventos de auditoría | `db-nosql:27017` |
-
-### Módulo A: Gateway
-
-Archivo principal: [`modulo-a/index.js`](modulo-a/index.js)
-
-Expone `POST /api/transacciones`. Valida el cuerpo de la solicitud, envía la
-transacción al Módulo B, genera un hash SHA-256 de la operación y envía los
-datos de auditoría al Módulo C. Finalmente devuelve una respuesta consolidada
-con el resultado de ambos servicios.
-
-Se utiliza Node.js porque el gateway realiza principalmente operaciones de
-entrada, comunicación y coordinación asíncrona entre servicios. Express
-simplifica la creación de la API HTTP.
-
-
-
-### Módulo B: Servicio de dominio transaccional
-
-Archivo principal: [`modulo-b/main.py`](modulo-b/main.py)
-
-Expone `POST /transacciones`. Este es accesible solo para el moduloa-a. Genera un UUID, asigna el estado inicial
-`RECIBIDO` y guarda la operación en la tabla `transacciones` de PostgreSQL.
-FastAPI y Pydantic validan el modelo de entrada, mientras que `psycopg2`
-permite la conexión con PostgreSQL.
-
-PostgreSQL se utiliza porque las transacciones tienen una estructura definida y
-requieren persistencia organizada en tablas.
-
-### Módulo C: Servicio de auditoría
-
-Archivo principal: [`modulo-c/main.go`](modulo-c/main.go)
-
-Expone `POST /eventos`. Este es accesible solo para el moduloa-a. Recibe el resultado de la operación y lo guarda como
-un documento en la colección `eventos_auditoria` de la base `auditoria_db`.
-
-Go es adecuado para este servicio por su bajo consumo de recursos y su buen
-rendimiento en aplicaciones de red. MongoDB permite almacenar eventos
-documentales flexibles y separados de la información transaccional.
-
-## Flujo de una transacción
-
-1. El cliente envía una solicitud al Módulo A.
-    La coleccion de Postman pruebas.json para realizar las pruebas de POST.
-2. El gateway valida `cuenta_origen`, `monto` y `tipo`.
-3. El Módulo A envía la operación al Módulo B.
-4. El Módulo B genera el identificador y persiste la transacción en PostgreSQL.
-5. El gateway genera el hash de la operación.
-6. El Módulo A envía el evento al Módulo C.
-7. El Módulo C registra la auditoría en MongoDB.
-8. El gateway informa al cliente el resultado consolidado.
-
-## API principal
-
-### Crear una transacción
-
-**Solicitud**
-
-```http
-POST http://localhost:8080/api/transacciones
-Content-Type: application/json
-```
-
-```json
-{
-  "cuenta_origen": "123456789",
-  "monto": 1500.50,
-  "tipo": "TRANSFERENCIA"
-}
-```
-
-**Respuesta exitosa**
-
-La respuesta incluye:
-
-- `mensaje`: confirmación del flujo.
-- `transaccion`: datos generados por el Módulo B.
-- `auditoria`: confirmación del registro en el Módulo C.
-
-Si los datos de entrada son inválidos, el gateway responde con HTTP `400`. Si
-falla la comunicación con un servicio interno, responde con HTTP `502`.
+| Frontend | HTML/CSS/JS vanilla + NGINX | 2 | Nexo Bank Ops Center: operación y monitoreo |
+| Balanceador externo | HAProxy 2.9 | 1 | Entrada única, Round Robin, health checks activos |
+| Módulo A (gateway) | Node.js + Express | 2 | Validación, orquestación B→C, reintentos, circuit breaker |
+| Balanceador interno | HAProxy 2.9 | 2 | Pools de B y C con health checks activos |
+| Módulo B | Python + FastAPI | 3 | Transacciones en PostgreSQL (stateless) |
+| Módulo C | Go | 3 | Auditoría en MongoDB (stateless) |
+| PostgreSQL | PostgreSQL 15 + Patroni 3.3 + etcd 3.5 | 2 + 3 | Primario/réplica con failover automático |
+| MongoDB | MongoDB 7 | 3 | Replica Set con elección automática |
 
 ## Requisitos
 
-- Docker Desktop con Docker Compose.
-- Puertos `8080`, `5432` y `27017` disponibles si se accede a las bases desde
-  el equipo anfitrión.
-- Conexión a Internet durante la primera construcción, para descargar imágenes
-  y dependencias.
-
-No es necesario instalar Node.js, Python, Go, PostgreSQL ni MongoDB localmente,
-porque cada componente se ejecuta dentro de su contenedor.
+- Docker Desktop (o Docker Engine) con Docker Compose v2.
+- Recomendado: 4 CPU y **6 GB de RAM** asignados a Docker (la topología tiene 22 contenedores).
+- Puertos 8080 y 8404 libres.
+- Internet en la primera construcción (imágenes y dependencias).
+- Para las pruebas: `bash` y `curl` (Linux/macOS, o **Git Bash** en Windows). k6 se ejecuta en un contenedor, no hay que instalarlo.
 
 ## Ejecución
 
-Desde la raíz del proyecto:
-
-```bash
-docker compose up --build
-```
-
-Para ejecutar los servicios en segundo plano:
-
 ```bash
 docker compose up --build -d
-```
-
-Para consultar el estado:
-
-```bash
 docker compose ps
 ```
 
-Para detener los contenedores sin eliminar los datos:
+El primer arranque tarda 1–2 minutos: etcd forma quórum, Patroni inicializa el
+clúster PostgreSQL y clona la réplica, `mongo-init` inicializa el Replica Set y
+después arrancan los servicios. Cuando `docker compose ps` muestra los módulos
+como `healthy`, abrir `http://localhost:8080`.
 
 ```bash
-docker compose down
+docker compose down        # detener (conserva datos)
+docker compose down -v     # detener y borrar los volúmenes de todos los nodos
 ```
 
-Para detenerlos y eliminar también los volúmenes persistentes:
+> Si existía el despliegue de la Unidad 2, los contenedores antiguos
+> (`modulo-a`, `db-relacional`, …) quedan huérfanos: usar
+> `docker compose up --build -d --remove-orphans`.
 
-```bash
-docker compose down -v
-```
+## Consola web (Nexo Bank Ops Center)
 
-> `docker compose down -v` elimina los datos almacenados en PostgreSQL y
-> MongoDB. Debe utilizarse solo cuando se desea reiniciar completamente el
-> entorno.
+| Vista | Qué permite |
+|---|---|
+| Dashboard | TPS, % de éxito, latencia p95/p99, nodos saludables, distribución de carga por réplica, historial de transacciones y auditoría con el nodo que atendió cada una, filas por partición. |
+| Operación | Transacción individual y ráfagas controladas (cantidad, concurrencia, pausa); registro de qué gateway / B / PostgreSQL / C / partición atendió cada petición. |
+| Salud | Estado de cada nodo en los tres HAProxy, miembros Patroni (rol, lag, timeline), etcd, Replica Set y circuit breakers. |
+| Eventos | Línea de tiempo de caídas, reincorporaciones, failover de PostgreSQL, elecciones de MongoDB y circuit breakers. |
 
-## Prueba rápida
+## API (a través de `http://localhost:8080`)
 
-Con los contenedores ejecutándose, se puede probar el endpoint desde
-PowerShell:
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/api/transacciones` | Crea una transacción `{cuenta_origen, monto, tipo}`. La respuesta incluye `nodos` y `reintentos`. |
+| GET | `/api/transacciones?limit=50` | Historial (lectura desde la réplica PostgreSQL). |
+| GET | `/api/auditoria?limit=50` | Trazas de auditoría (lectura `secondaryPreferred`). |
+| GET | `/api/estado` | Estado completo del clúster (HAProxy, Patroni, etcd, Replica Set, circuit breakers, estadísticas). |
+| GET | `/api/estado/resumen` | El mismo estado en texto `clave=valor` (lo usan los scripts). |
+| GET | `/api/stats` | Totales y filas por partición en ambas BD. |
+| GET | `/api/integridad?prefijo=X` | Cuenta transacciones y auditorías cuya cuenta empieza con `X`. |
+| GET | `/health`, `/api/health` | Salud del gateway. B y C exponen `/health` internamente. |
+
+Ejemplo desde PowerShell:
 
 ```powershell
-Invoke-RestMethod `
-  -Uri "http://localhost:8080/api/transacciones" `
-  -Method Post `
-  -ContentType "application/json" `
-  -Body '{"cuenta_origen":"123456789","monto":1500.50,"tipo":"TRANSFERENCIA"}'
+Invoke-RestMethod -Uri "http://localhost:8080/api/transacciones" -Method Post -ContentType "application/json" -Body '{"cuenta_origen":"123456789","monto":1500.50,"tipo":"TRANSFERENCIA"}'
 ```
 
-También se puede utilizar Postman, Insomnia o cualquier cliente HTTP con el archivo pruebas.json.
+La colección Postman `pruebas.json` de la Unidad 2 sigue funcionando contra la misma URL.
 
-## Persistencia y configuración
+## Alta disponibilidad (resumen)
 
-Docker Compose define dos volúmenes:
+- **Balanceo:** HAProxy Round Robin; `GET /health` cada 2 s, timeout 1 s, 2 fallos retiran el nodo y 2 éxitos lo reincorporan; `redispatch` reenvía peticiones de un nodo caído.
+- **Gateway:** timeout 6 s, 4 intentos con backoff exponencial (250/500/1000 ms + jitter) rotando entre `lb-interno-1/2`, circuit breaker (5 fallos → abierto 10 s), idempotencia por `id_transaccion`, auditoría diferida si C no responde.
+- **PostgreSQL:** Patroni + etcd; replicación síncrona (RPO 0); si cae el primario la réplica se promueve automáticamente; B usa libpq multi-host `target_session_attrs=read-write`, por lo que sigue al nuevo primario sin reiniciar.
+- **MongoDB:** Replica Set de 3 nodos, `w:majority`; el driver de Go sigue al nuevo PRIMARY.
+- **Particionamiento:** PostgreSQL `PARTITION BY RANGE (fecha_creacion)` mensual; MongoDB hash FNV-1a(`id_transaccion`) mod 4 en `eventos_auditoria_p0..p3`.
 
-- `pg_data`: datos de PostgreSQL.
-- `mongo_data`: datos de MongoDB.
+Detalle y justificación en el [documento de arquitectura](docs/Arquitectura_y_Resiliencia.md).
 
-Las variables utilizadas para conectar los servicios son:
+## Pruebas de resiliencia, caos y estrés
 
-| Variable | Uso |
-|---|---|
-| `DATABASE_URL` | Conexión del Módulo B con PostgreSQL |
-| `MONGO_URI` | Conexión del Módulo C con MongoDB |
-| `MODULO_B_URL` | URL interna del Módulo B usada por el gateway |
-| `MODULO_C_URL` | URL interna del Módulo C usada por el gateway |
+Con el sistema levantado, desde la raíz del proyecto (en Windows, abrir **Git Bash**):
 
-Antes de ejecutar el proyecto, se debe verificar que `DATABASE_URL` tenga un
-formato válido para PostgreSQL, por ejemplo:
-
-```text
-postgresql://admin:password123@db-relacional:5432/banco_db
+```bash
+bash pruebas/caos/00-linea-base.sh            # línea base 20 tx/s, 2 min
+bash pruebas/caos/01-caida-contenedores.sh    # docker kill de réplicas y primarios de BD con tráfico
+bash pruebas/caos/02-fallos-red.sh            # latencia, pérdida, servicio colgado, particiones
+bash pruebas/caos/03-sobrecarga.sh 150        # escrituras hasta 225 tx/s + verificación de integridad
+bash pruebas/caos/04-estres-usuarios.sh       # 25 → 400 usuarios, CPU/RAM, punto de quiebre
+bash pruebas/ejecutar-todo.sh                 # todo lo anterior (~40 min)
 ```
 
-Las credenciales incluidas en `docker-compose.yml` son únicamente de
-demostración. En un entorno real deben gestionarse mediante variables de
-entorno o secretos y no escribirse directamente en el repositorio.
+Cada script genera un informe Markdown con sus tablas en `pruebas/resultados/`
+(además del resumen JSON de k6). Opciones útiles:
+
+- `01-caida-contenedores.sh --solo app|bd` y `02-fallos-red.sh --solo latencia|perdida|circuito|particion` para repetir un caso en la defensa.
+- `--sin-carga` para no lanzar el tráfico k6 de fondo.
+- `04-estres-usuarios.sh entregable2` reproduce el perfil del 2º avance (200 VUs, 10 min, picos).
+- Variable `API` si el sistema no está en `http://localhost:8080`.
+
+Inyección manual de fallas para la demostración:
+
+```bash
+docker kill modulo-b-1                         # caída de una réplica
+docker kill $(curl -s localhost:8080/api/estado/resumen | grep ^pg_lider= | cut -d= -f2)   # primario PostgreSQL
+docker pause modulo-c-1 modulo-c-2 modulo-c-3  # abre el circuit breaker
+docker unpause modulo-c-1 modulo-c-2 modulo-c-3
+docker start modulo-b-1
+```
 
 ## Estructura del repositorio
 
 ```text
 .
-├── docker-compose.yml       # Orquestación de todos los contenedores
-├── README.md                # Documentación del proyecto
-├── modulo-a/
-│   ├── index.js             # Gateway y endpoint público
-│   ├── package.json         # Dependencias de Node.js
-│   ├── Dockerfile           # Imagen del gateway
-│   └── .dockerignore
-├── modulo-b/
-│   ├── main.py              # Servicio transaccional
-│   ├── requirements.txt     # Dependencias de Python
-│   ├── Dockerfile           # Imagen del servicio transaccional
-│   └── .dockerignore
-└── modulo-c/
-    ├── main.go              # Servicio de auditoría
-    ├── go.mod               # Módulo y dependencia de MongoDB
-    ├── Dockerfile           # Compilación e imagen del servicio
-    └── .dockerignore
+├── docker-compose.yml          # Topología completa (22 contenedores, 4 redes, 8 volúmenes)
+├── docs/
+│   └── Arquitectura_y_Resiliencia.md
+├── frontend/                   # SPA Nexo Bank Ops Center
+├── infra/
+│   ├── haproxy/                # lb-externo.cfg, lb-interno.cfg
+│   ├── patroni/                # Imagen PostgreSQL + Patroni, patroni.yml, post-bootstrap.sh
+│   └── mongo/                  # init-replica.js (Replica Set rs0)
+├── modulo-a/                   # Gateway Node.js
+├── modulo-b/                   # Servicio transaccional Python
+├── modulo-c/                   # Servicio de auditoría Go
+├── pruebas/
+│   ├── k6/                     # carga-base.js, sobrecarga.js, estres-usuarios.js, lib.js
+│   ├── caos/                   # 00..04 *.sh y lib.sh
+│   ├── ejecutar-todo.sh
+│   └── resultados/             # informes generados
+└── pruebas.json                # Colección Postman (Unidad 2)
 ```
 
-## Consideraciones técnicas
+## Credenciales
 
-- La transacción y la auditoría se guardan en bases separadas. Si PostgreSQL
-  confirma la operación pero MongoDB falla, puede existir una transacción sin
-  auditoría; una versión avanzada podría incorporar reintentos, una cola de
-  mensajes o el patrón Outbox.
-- El Módulo A es el único punto de entrada público, lo que reduce la
-  exposición directa de los servicios internos.
-- Los healthchecks de las bases de datos permiten que los módulos B y C
-  esperen a que sus dependencias estén disponibles.
-- Para producción se deberían agregar autenticación, validación más estricta,
-  manejo de secretos, logs estructurados y endpoints de salud para los
-  microservicios.
-
-## Conclusión
-
-El proyecto demuestra una arquitectura distribuida y políglota en la que cada
-componente tiene una responsabilidad específica. Node.js coordina el flujo,
-Python administra la operación transaccional, PostgreSQL conserva los datos
-estructurados, Go registra la auditoría y MongoDB almacena los eventos
-documentales. Docker Compose integra todos los componentes en un entorno
-reproducible y aislado.
-
+Las contraseñas de `docker-compose.yml` son sólo de demostración. En un
+entorno real se gestionarían con *Docker secrets* o un gestor de secretos.

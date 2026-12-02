@@ -1,0 +1,9 @@
+# Los scripts y configuraciones se ejecutan dentro de contenedores Linux:
+# deben conservar finales de línea LF aunque se clonen en Windows.
+*.sh   text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.cfg  text eol=lf
+*.js   text eol=lf
+*.py   text eol=lf
+*.go   text eol=lf

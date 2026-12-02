@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nexo Bank Ops Center</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="marca">Nexo Bank Ops Center</div>
+    <nav>
+      <a href="#dashboard" data-vista="dashboard">Dashboard</a>
+      <a href="#operacion" data-vista="operacion">Operación</a>
+      <a href="#salud" data-vista="salud">Salud</a>
+      <a href="#eventos" data-vista="eventos">Eventos</a>
+    </nav>
+    <div class="conexion" id="conexion" title="Gateway que respondió la última consulta de estado">
+      <span class="punto" id="conexion-punto"></span><span id="conexion-texto">conectando…</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============================== DASHBOARD ============================== -->
+    <section id="vista-dashboard" class="vista">
+      <div class="panel">
+        <h2>Dashboard</h2>
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-titulo">TPS (sistema)</span><span class="kpi-valor" id="kpi-tps">--</span><span class="kpi-sub">tx/s últimos 10 s en PostgreSQL</span></div>
+          <div class="kpi"><span class="kpi-titulo">Éxito %</span><span class="kpi-valor" id="kpi-exito">--</span><span class="kpi-sub" id="kpi-exito-sub">peticiones de esta consola (60 s)</span></div>
+          <div class="kpi"><span class="kpi-titulo">Latencia p95</span><span class="kpi-valor" id="kpi-p95">--</span><span class="kpi-sub">ms (60 s)</span></div>
+          <div class="kpi"><span class="kpi-titulo">Latencia p99</span><span class="kpi-valor" id="kpi-p99">--</span><span class="kpi-sub">ms (60 s)</span></div>
+        </div>
+        <div class="fila-2">
+          <div>
+            <h3>Nodos saludables</h3>
+            <div class="grande"><span id="nodos-ok">--</span> / <span id="nodos-total">--</span></div>
+            <div class="mini-grid" id="nodos-mini"></div>
+          </div>
+          <div>
+            <h3>Eventos recientes</h3>
+            <ul class="lista-eventos" id="eventos-recientes"><li class="vacio">--</li></ul>
+          </div>
+        </div>
+        <h3>TPS en el tiempo</h3>
+        <svg id="grafico-tps" class="grafico" viewBox="0 0 600 80" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="panel">
+        <h2>Distribución de carga entre réplicas</h2>
+        <p class="ayuda">Peticiones acumuladas por servidor según las estadísticas de HAProxy (suma de ambos balanceadores internos).</p>
+        <div class="distribucion" id="distribucion"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Historial de transacciones persistidas <small id="hist-origen"></small></h2>
+        <div class="tabla-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>Cuenta</th><th>Monto</th><th>Tipo</th><th>Nodo B</th><th>Fecha</th></tr></thead>
+            <tbody id="tabla-transacciones"><tr><td colspan="6" class="vacio">Cargando…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Trazas de auditoría <small id="aud-origen"></small></h2>
+        <div class="tabla-wrap">
+          <table>
+            <thead><tr><th>ID transacción</th><th>Hash</th><th>Gateway</th><th>Nodo B</th><th>Nodo C</th><th>Partición</th><th>Registrado</th></tr></thead>
+            <tbody id="tabla-auditoria"><tr><td colspan="7" class="vacio">Cargando…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Particionamiento de datos</h2>
+        <div class="fila-2">
+          <div><h3>PostgreSQL · RANGE (fecha_creacion) mensual</h3><div id="part-pg" class="particiones"></div></div>
+          <div><h3>MongoDB · hash(id_transaccion) mod 4</h3><div id="part-mongo" class="particiones"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== OPERACIÓN ============================== -->
+    <section id="vista-operacion" class="vista">
+      <div class="fila-2">
+        <div class="panel">
+          <h2>Transacción individual</h2>
+          <form id="form-tx">
+            <label>Cuenta origen <input name="cuenta_origen" required maxlength="100" value="123456789"></label>
+            <label>Monto <input name="monto" type="number" min="0.01" step="0.01" required value="1500.50"></label>
+            <label>Tipo
+              <select name="tipo">
+                <option>TRANSFERENCIA</option><option>DEPOSITO</option><option>RETIRO</option><option>PAGO</option>
+              </select>
+            </label>
+            <button type="submit">Enviar transacción</button>
+          </form>
+          <pre class="respuesta" id="respuesta-tx">La respuesta del sistema aparecerá aquí.</pre>
+        </div>
+
+        <div class="panel">
+          <h2>Ráfaga controlada</h2>
+          <form id="form-rafaga">
+            <label>Cantidad de transacciones <input name="cantidad" type="number" min="1" max="2000" value="100"></label>
+            <label>Concurrencia (peticiones simultáneas) <input name="concurrencia" type="number" min="1" max="50" value="10"></label>
+            <label>Pausa entre peticiones por hilo (ms) <input name="pausa" type="number" min="0" max="5000" value="0"></label>
+            <label>Prefijo de cuenta <input name="prefijo" maxlength="40" value="RAFAGA"></label>
+            <div class="botones">
+              <button type="submit" id="btn-rafaga">Iniciar ráfaga</button>
+              <button type="button" id="btn-detener" class="secundario" disabled>Detener</button>
+            </div>
+          </form>
+          <div class="progreso"><div id="barra-rafaga"></div></div>
+          <div class="resumen-rafaga" id="resumen-rafaga"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Registro de peticiones de esta consola</h2>
+        <p class="ayuda">Cada fila indica qué gateway, réplica del Módulo B, nodo PostgreSQL y réplica del Módulo C atendieron la petición.</p>
+        <div class="tabla-wrap alto">
+          <table>
+            <thead><tr><th>#</th><th>Hora</th><th>HTTP</th><th>ms</th><th>Gateway</th><th>Módulo B</th><th>PostgreSQL</th><th>Módulo C</th><th>Partición Mongo</th><th>Reintentos B/C</th></tr></thead>
+            <tbody id="tabla-log"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================ SALUD ================================ -->
+    <section id="vista-salud" class="vista">
+      <div class="panel">
+        <h2>Salud del Clúster</h2>
+        <div class="resumen-salud" id="resumen-salud"></div>
+      </div>
+      <div class="fila-2">
+        <div class="panel">
+          <h2>Balanceador externo <small>lb-externo · Round Robin + /health</small></h2>
+          <div id="salud-externo"></div>
+        </div>
+        <div class="panel">
+          <h2>Balanceadores internos <small>lb-interno-1 / lb-interno-2</small></h2>
+          <div id="salud-interno"></div>
+        </div>
+      </div>
+      <div class="fila-2">
+        <div class="panel">
+          <h2>PostgreSQL · Patroni <small id="pg-lider"></small></h2>
+          <div id="salud-pg"></div>
+          <h3>DCS etcd (consenso)</h3>
+          <div id="salud-etcd" class="chips"></div>
+        </div>
+        <div class="panel">
+          <h2>MongoDB · Replica Set <small id="mongo-primario"></small></h2>
+          <div id="salud-mongo"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Circuit breakers por gateway</h2>
+        <div id="salud-cb"></div>
+      </div>
+    </section>
+
+    <!-- =============================== EVENTOS =============================== -->
+    <section id="vista-eventos" class="vista">
+      <div class="panel">
+        <h2>Línea de tiempo de eventos
+          <span class="acciones">
+            <select id="filtro-eventos">
+              <option value="">Todos</option>
+              <option value="failover">Failover / elección</option>
+              <option value="caida">Caídas</option>
+              <option value="recuperacion">Recuperaciones</option>
+              <option value="circuito">Circuit breaker</option>
+            </select>
+            <button class="secundario" id="btn-limpiar">Limpiar</button>
+          </span>
+        </h2>
+        <p class="ayuda">Eventos detectados por la consola comparando el estado del clúster cada 2 segundos (se guardan en este navegador).</p>
+        <ul class="timeline" id="timeline"><li class="vacio">Cargando eventos…</li></ul>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden>Gateway no disponible</div>
+  <script src="app.js"></script>
+</body>
+</html>
