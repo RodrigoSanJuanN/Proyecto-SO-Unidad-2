@@ -117,7 +117,9 @@ x-gateway: &gateway
   networks: [red-gateway]
   depends_on: [lb-interno-1, lb-interno-2]
   healthcheck:
-    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health"]
+    # 127.0.0.1 y no localhost: Express escucha sólo IPv4 (0.0.0.0) y el
+    # `wget` de BusyBox resuelve localhost a ::1, con lo que el chequeo fallaba.
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
     interval: 5s
     timeout: 3s
     retries: 5

@@ -1,5 +1,7 @@
 # PostgreSQL 15 + Patroni (orquestador de alta disponibilidad / failover automático)
-FROM postgres:15
+# Se fija bookworm (Debian 12, Python 3.11): el tag `15` ya apunta a trixie
+# (Python 3.13), para el que psycopg2-binary 2.9.9 no publica wheel.
+FROM postgres:15-bookworm
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv curl ca-certificates \
